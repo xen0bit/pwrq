@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xen0bit/pwrq/pkg/d1/assets"
@@ -54,13 +55,19 @@ type Options struct {
 	FetchGPU bool
 	Threads  int // intra-op threads; 0: ONNX Runtime's default
 	GPUID    int
-	Verbose  bool
-	Log      func(format string, args ...any)
+	// MaxTokens lowers the ceiling on one packed row below MaxRowTokens
+	// (0: MaxRowTokens). On a GPU, memory runs out long before 64k tokens
+	// (dbox, 2026-12-02: a 2.4 GB attention buffer over a long transcript),
+	// and a ceiling refuses such a request before the forward pass rather
+	// than after ONNX Runtime has failed to allocate.
+	MaxTokens int
+	Verbose   bool
+	Log       func(format string, args ...any)
 }
 
 // OptionsFromEnv reads PWRQ_D1_DEVICE, PWRQ_D1_MODEL_DIR, PWRQ_D1_CACHE_DIR,
-// PWRQ_D1_ORT_LIB (or ONNXRUNTIME_LIB), PWRQ_D1_OFFLINE, PWRQ_D1_THREADS and
-// PWRQ_D1_GPU_ID.
+// PWRQ_D1_ORT_LIB (or ONNXRUNTIME_LIB), PWRQ_D1_OFFLINE, PWRQ_D1_THREADS,
+// PWRQ_D1_GPU_ID and PWRQ_D1_MAX_TOKENS.
 func OptionsFromEnv() Options {
 	o := Options{
 		Device:   os.Getenv("PWRQ_D1_DEVICE"),
@@ -74,6 +81,7 @@ func OptionsFromEnv() Options {
 	}
 	o.Threads, _ = strconv.Atoi(os.Getenv("PWRQ_D1_THREADS"))
 	o.GPUID, _ = strconv.Atoi(os.Getenv("PWRQ_D1_GPU_ID"))
+	o.MaxTokens, _ = strconv.Atoi(os.Getenv("PWRQ_D1_MAX_TOKENS"))
 	return o
 }
 
@@ -123,6 +131,21 @@ type Model struct {
 	dec     *ort.Session
 	vis     *ort.Session
 	mu      sync.Mutex
+	// maxTokens is Options.MaxTokens, kept apart from the shared model's key
+	// so changing the ceiling does not reload two gigabytes of weights.
+	maxTokens atomic.Int64
+}
+
+// SetMaxTokens sets the ceiling on one packed row; n <= 0 or above
+// MaxRowTokens means MaxRowTokens.
+func (m *Model) SetMaxTokens(n int) { m.maxTokens.Store(int64(n)) }
+
+// MaxTokens is the ceiling Ask refuses a row above.
+func (m *Model) MaxTokens() int {
+	if n := int(m.maxTokens.Load()); n > 0 && n < MaxRowTokens {
+		return n
+	}
+	return MaxRowTokens
 }
 
 // Info describes the model.
@@ -148,6 +171,7 @@ func Open(ctx context.Context, o Options) (*Model, error) {
 	if device == GPU || device == Auto && assets.CUDAPlatform() {
 		m, err := openGPU(ctx, o, ao, device == GPU || o.FetchGPU)
 		if err == nil {
+			m.SetMaxTokens(o.MaxTokens)
 			m.info.LoadSeconds = time.Since(start).Seconds()
 			return m, nil
 		}
@@ -181,6 +205,7 @@ func Open(ctx context.Context, o Options) (*Model, error) {
 	if err != nil {
 		return nil, err
 	}
+	m.SetMaxTokens(o.MaxTokens)
 	m.info.Fallback = fallback
 	m.info.LoadSeconds = time.Since(start).Seconds()
 	return m, nil

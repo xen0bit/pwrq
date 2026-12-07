@@ -535,7 +535,9 @@ downloads.
 or `coreml`. `auto` uses CUDA when an NVIDIA driver, the CUDA 13 libraries and
 the q4f16 decoder are present, and the CPU otherwise; `pwrq --d1 fetch-gpu`
 installs the GPU stack (several gigabytes, from NVIDIA's PyPI wheels). `gpu`
-fails rather than falling back.
+fails rather than falling back. A long state can exhaust GPU memory well below
+the 65,536-token limit of one pass; `PWRQ_D1_MAX_TOKENS` sets a lower ceiling
+so such a request is refused up front instead.
 
 **The remote backend.** `{Backend: "remote"}`, a `Model`, a `BaseUrl`, or
 `PWRQ_SYSTEMONE_MODEL` / `TYPESAFE_BASE_URL` send `noul`, `choice` and `score`

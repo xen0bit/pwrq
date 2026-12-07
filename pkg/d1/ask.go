@@ -2,7 +2,9 @@ package d1
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/xen0bit/pwrq/pkg/d1/ort"
@@ -48,6 +50,22 @@ type Response struct {
 // pass over that many takes minutes: past it the request is refused with
 // what to change rather than left to run.
 const MaxRowTokens = 65536
+
+// ErrOutOfMemory is a forward pass ONNX Runtime could not allocate for.
+var ErrOutOfMemory = errors.New("d1 ran out of memory")
+
+// outOfMemory turns ONNX Runtime's arena failure into an error that says what
+// to change; any other error comes back as it was. The raw message ("Non-zero
+// status code ... BFCArena::AllocateRawInternal ... Failed to allocate memory
+// for requested buffer of size 2361370624") names a kernel, not a cause.
+func (m *Model) outOfMemory(err error, tokens int, what string) error {
+	msg := err.Error()
+	if !strings.Contains(msg, "Failed to allocate memory") && !strings.Contains(msg, "out of memory") {
+		return err
+	}
+	return fmt.Errorf("%w on the %s for a %d-token %s (trim the state, ask fewer questions at once with SetSize, set PWRQ_D1_MAX_TOKENS below %d to refuse such requests up front, or use device cpu): %w",
+		ErrOutOfMemory, m.info.Device, tokens, what, tokens, err)
+}
 
 // Ask answers a request in one forward pass a row (a state and up to 16 of
 // its questions), plus one vision encoder pass a picture and per two video
@@ -102,9 +120,10 @@ func (m *Model) Ask(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	limit := m.MaxTokens()
 	for _, r := range rows {
-		if len(r.IDs) > MaxRowTokens {
-			return nil, fmt.Errorf("the state and its questions are %d tokens; d1 reads at most %d in one pass (trim the state, or ask fewer questions at once with SetSize)", len(r.IDs), MaxRowTokens)
+		if len(r.IDs) > limit {
+			return nil, fmt.Errorf("the state and its questions are %d tokens; d1 reads at most %d in one pass (trim the state, ask fewer questions at once with SetSize, or raise PWRQ_D1_MAX_TOKENS up to %d)", len(r.IDs), limit, MaxRowTokens)
 		}
 	}
 
@@ -151,7 +170,7 @@ func (m *Model) features(ctx context.Context, inputs []vision.Input) (ort.Tensor
 			"pixel_values": ort.F32Tensor(in.Pixels, int64(in.GH), int64(in.GW), 2, 2, vision.PatchDim),
 		}, []string{"image_features"})
 		if err != nil {
-			return ort.Tensor{}, fmt.Errorf("vision encoder: %w", err)
+			return ort.Tensor{}, m.outOfMemory(fmt.Errorf("vision encoder: %w", err), in.Tokens(), "image")
 		}
 		f := out["image_features"]
 		if len(f.Shape) != 2 || f.Shape[0] != int64(in.Tokens()) {
@@ -192,7 +211,7 @@ func (m *Model) forward(ctx context.Context, row prompt.Row, images, videos ort.
 		"video_features": videos,
 	}, outputs)
 	if err != nil {
-		return prompt.RowOutput{}, fmt.Errorf("decoder: %w", err)
+		return prompt.RowOutput{}, m.outOfMemory(fmt.Errorf("decoder: %w", err), len(row.IDs), "row")
 	}
 	logits := out["logits"]
 	if len(logits.Shape) != 2 || logits.Shape[0] != int64(len(slots)) {
