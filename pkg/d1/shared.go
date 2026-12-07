@@ -17,7 +17,8 @@ var shared struct {
 	key   sharedKey
 }
 
-// sharedKey is Options without its logger, which cannot be compared.
+// sharedKey is Options without its logger, which cannot be compared, and
+// without MaxTokens, which is set on the open model instead.
 type sharedKey struct {
 	device, modelDir, cacheDir, ortLib string
 	offline, fetchGPU, verbose         bool
@@ -35,6 +36,7 @@ func Shared(ctx context.Context, o Options) (*Model, error) {
 	defer shared.mu.Unlock()
 	key := keyOf(o)
 	if shared.model != nil && shared.key == key {
+		shared.model.SetMaxTokens(o.MaxTokens)
 		return shared.model, nil
 	}
 	m, err := Open(ctx, o)

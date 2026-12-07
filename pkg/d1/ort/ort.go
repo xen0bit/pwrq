@@ -192,6 +192,7 @@ func (l *Library) environment() (uintptr, error) {
 	}
 	id := cString("pwrq")
 	var env uintptr
+	escape(&env)
 	if err := l.do(fnCreateEnv, logError, ptrOf(id), uintptr(unsafe.Pointer(&env))); err != nil {
 		return 0, fmt.Errorf("creating the onnxruntime environment: %w", err)
 	}
@@ -204,7 +205,9 @@ func (l *Library) environment() (uintptr, error) {
 // Providers lists the execution providers this library was built with.
 func (l *Library) Providers() ([]string, error) {
 	var arr uintptr
+	escape(&arr)
 	var n int32
+	escape(&n)
 	if err := l.do(fnGetAvailableProviders, uintptr(unsafe.Pointer(&arr)), uintptr(unsafe.Pointer(&n))); err != nil {
 		return nil, err
 	}
@@ -276,6 +279,7 @@ func (l *Library) NewSession(src ModelSource, o SessionOptions) (*Session, error
 		return nil, err
 	}
 	var opts uintptr
+	escape(&opts)
 	if err := l.do(fnCreateSessionOptions, uintptr(unsafe.Pointer(&opts))); err != nil {
 		return nil, err
 	}
@@ -292,6 +296,8 @@ func (l *Library) NewSession(src ModelSource, o SessionOptions) (*Session, error
 		return nil, err
 	}
 
+	// s is returned, so it lives on the heap: &s.sess and &s.mem cannot be
+	// moved by stack growth and need no escape, unlike the locals here.
 	s := &Session{lib: l}
 	if src.Path != "" {
 		p := osString(src.Path)
@@ -326,6 +332,7 @@ func (l *Library) appendProvider(opts uintptr, o SessionOptions) error {
 		return nil
 	case CUDA:
 		var cuda uintptr
+		escape(&cuda)
 		if err := l.do(fnCreateCUDAProviderOptions, uintptr(unsafe.Pointer(&cuda))); err != nil {
 			return fmt.Errorf("CUDA: %w", err)
 		}
@@ -389,17 +396,28 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 	l := s.lib
 
 	var runOpts uintptr
+	escape(&runOpts)
 	if err := l.do(fnCreateRunOptions, uintptr(unsafe.Pointer(&runOpts))); err != nil {
 		return nil, err
 	}
 	defer call(l.fn(fnReleaseRunOptions), runOpts)
+	// The watcher must be finished before runOpts is released: a watcher
+	// scheduled late could otherwise see both channels ready, pick ctx.Done
+	// and terminate freed run options (heap corruption, then a SIGSEGV in a
+	// later Run). Defers run in reverse: close(done), wait, then release.
 	done := make(chan struct{})
-	defer close(done)
+	exited := make(chan struct{})
+	defer func() { close(done); <-exited }()
 	go func() {
+		defer close(exited)
 		select {
-		case <-ctx.Done():
-			_ = l.do(fnRunOptionsSetTerminate, runOpts)
 		case <-done:
+		case <-ctx.Done():
+			select {
+			case <-done: // Run already returned: runOpts is going away
+			default:
+				_ = l.do(fnRunOptionsSetTerminate, runOpts)
+			}
 		}
 	}()
 
@@ -415,6 +433,7 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 		n := cString(name)
 		keep = append(keep, n, t.Shape)
 		var data uintptr
+		escape(&data)
 		var count int
 		switch t.Type {
 		case Float32:
@@ -430,6 +449,7 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 			data = uintptr(unsafe.Pointer(&emptyScratch[0]))
 		}
 		var v uintptr
+		escape(&v)
 		if err := l.do(fnCreateTensorWithDataAsOrtValue, s.mem, data, uintptr(count)*t.Type.size(),
 			ptrOf(t.Shape), uintptr(len(t.Shape)), uintptr(t.Type), uintptr(unsafe.Pointer(&v))); err != nil {
 			return nil, fmt.Errorf("input %s: %w", name, err)
@@ -444,6 +464,15 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 		outNames[i] = ptrOf(n)
 	}
 	outVals := make([]uintptr, len(outputs))
+	// ORT reads and writes these arrays through raw pointers: pin them so
+	// the Go runtime cannot move them during the call.
+	var pin runtime.Pinner
+	for _, a := range [][]uintptr{inNames, inVals, outNames, outVals} {
+		if len(a) > 0 {
+			pin.Pin(&a[0])
+		}
+	}
+	defer pin.Unpin()
 
 	err := l.do(fnRun, s.sess, runOpts, ptrOf(inNames), ptrOf(inVals), uintptr(len(inVals)),
 		ptrOf(outNames), uintptr(len(outNames)), ptrOf(outVals))
@@ -465,6 +494,9 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 
 	out := make(map[string]Tensor, len(outputs))
 	for i, name := range outputs {
+		if outVals[i] == 0 {
+			return nil, fmt.Errorf("output %s: onnxruntime returned no value", name)
+		}
 		t, err := l.readTensor(outVals[i])
 		if err != nil {
 			return nil, fmt.Errorf("output %s: %w", name, err)
@@ -478,15 +510,18 @@ func (s *Session) Run(ctx context.Context, inputs map[string]Tensor, outputs []s
 // released before the caller reads it.
 func (l *Library) readTensor(v uintptr) (Tensor, error) {
 	var info uintptr
+	escape(&info)
 	if err := l.do(fnGetTensorTypeAndShape, v, uintptr(unsafe.Pointer(&info))); err != nil {
 		return Tensor{}, err
 	}
 	defer call(l.fn(fnReleaseTensorTypeAndShapeInfo), info)
 	var typ int32
+	escape(&typ)
 	if err := l.do(fnGetTensorElementType, info, uintptr(unsafe.Pointer(&typ))); err != nil {
 		return Tensor{}, err
 	}
 	var rank uintptr
+	escape(&rank)
 	if err := l.do(fnGetDimensionsCount, info, uintptr(unsafe.Pointer(&rank))); err != nil {
 		return Tensor{}, err
 	}
@@ -497,6 +532,7 @@ func (l *Library) readTensor(v uintptr) (Tensor, error) {
 		}
 	}
 	var n uintptr
+	escape(&n)
 	if err := l.do(fnGetTensorShapeElementCount, info, uintptr(unsafe.Pointer(&n))); err != nil {
 		return Tensor{}, err
 	}
@@ -505,6 +541,7 @@ func (l *Library) readTensor(v uintptr) (Tensor, error) {
 		return t, nil
 	}
 	var data uintptr
+	escape(&data)
 	if err := l.do(fnGetTensorMutableData, v, uintptr(unsafe.Pointer(&data))); err != nil {
 		return Tensor{}, err
 	}
@@ -579,3 +616,19 @@ func goString(p uintptr) string {
 	}
 	return string(b)
 }
+
+// escape moves an out-parameter to the heap. Out-parameters are passed to
+// onnxruntime as uintptr through purego.SyscallN, an ordinary Go function:
+// a stack-allocated local can be moved by stack growth before the C call,
+// so C would write to the stale copy and the local would stay 0 (seen as a
+// SIGSEGV in readTensor after a few hundred calls). Heap objects never move.
+func escape(p any) {
+	escapeMu.Lock()
+	escapeSink = p
+	escapeMu.Unlock()
+}
+
+var (
+	escapeMu   sync.Mutex
+	escapeSink any //nolint:unused // written, never read: being reachable from a global is what moves p to the heap
+)
