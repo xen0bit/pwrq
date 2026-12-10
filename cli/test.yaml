@@ -1497,14 +1497,14 @@
     - 'from_entries'
   input: '[{"value":1}]'
   error: |
-    from_entries cannot be applied to [{"value":1}]: expected a string for object key but got: null
+    expected a string for object key but got: null
 
 - name: from_entries function key type error
   args:
     - 'from_entries'
   input: '[{"key":{},"value":1}]'
   error: |
-    from_entries cannot be applied to [{"key":{},"value":1}]: expected a string for object key but got: object ({})
+    expected a string for object key but got: object ({})
 
 - name: with_entries function
   args:
@@ -2412,9 +2412,11 @@
 - name: join function error item
   args:
     - 'try join(",") catch .'
-  input: '["1","2",[3,4,5]]'
+  input: '["1","2",[3,4,5]] [[]] [{}]'
   expected: |
-    "join cannot be applied to an array including: array ([3,4,5])"
+    "cannot add: string (\"1,2,\") and array ([3,4,5])"
+    "cannot add: string (\"\") and array ([])"
+    "cannot add: string (\"\") and object ({})"
 
 - name: join function error input
   args:
@@ -2434,7 +2436,7 @@
   expected: |
     ""
     "1"
-    "join(1) cannot be applied to: array ([1,2])"
+    "cannot add: string (\"1\") and number (1)"
 
 - name: ascii_downcase function
   args:
@@ -4918,9 +4920,9 @@
   expected: |
     {"a":[{"b":5}]}
     {"a":[{"b":5}],"b":0}
-    "getpath([\"a\",0,\"b\"]) cannot be applied to: object ({\"a\":0})"
+    "getpath([\"a\",0,\"b\"]) cannot be applied to {\"a\":0}: expected an array but got: number (0)"
     {"a":[{"b":5}]}
-    "getpath([\"a\",0,\"b\"]) cannot be applied to: object ({\"a\":[0,1]})"
+    "getpath([\"a\",0,\"b\"]) cannot be applied to {\"a\":[0,1]}: expected an object but got: number (0)"
     "getpath([\"a\",0,\"b\"]) cannot be applied to {\"a\":{\"b\":1}}: expected an array but got: object ({\"b\":1})"
     {"a":[{"b":5}]}
     {"a":[{"b":5,"c":3}]}
@@ -6443,18 +6445,17 @@
 
 - name: gsub function
   args:
-    - 'gsub("a"; "b"), gsub("a.c"; "b"), gsub("a"; "b","c"), gsub("a(?<a>..)"; "\(.a+.a)"; "i"), gsub("(?<foo>★)"; "\(.foo)☆\(.foo)"), gsub("^"; "a")'
+    - 'gsub("a"; "b"), gsub("a.c"; "b"), gsub("a"; "b","c"), gsub("a(?<a>..)"; "\(.a+.a)"; "i"), gsub("(?<foo>★)"; "\(.foo)☆\(.foo)"), gsub("^"; "a"), gsub("a"; empty)'
   input: '"abcABC☆★☆ABCabc"'
   expected: |
     "bbcABC☆★☆ABCbbc"
     "bABC☆★☆ABCb"
     "bbcABC☆★☆ABCbbc"
-    "cbcABC☆★☆ABCbbc"
-    "bbcABC☆★☆ABCcbc"
     "cbcABC☆★☆ABCcbc"
     "bcbcBCBC☆★☆BCBCbcbc"
     "abcABC☆★☆★☆ABCabc"
     "aabcABC☆★☆ABCabc"
+    "abcABC☆★☆ABCabc"
 
 - name: INDEX function
   args:

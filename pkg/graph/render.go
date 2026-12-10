@@ -490,7 +490,7 @@ func (b *builder) emitLabel(t *gojq.Term, scope, suffix, prefix, class string) s
 
 func (b *builder) emitReduce(t *gojq.Term, scope, suffix, prefix, class string) string {
 	id := b.id(scope)
-	close := b.container(id, withPrefix(prefix, "reduce as "+patternLabel(t.Reduce.Pattern)+suffix),
+	close := b.container(id, withPrefix(prefix, "reduce"+bindingLabel(t.Reduce.Patterns)+suffix),
 		orClass(class, ClassControl))
 	b.emitLabelledBranch(id, "source", t.Reduce.Query)
 	b.emitLabelledBranch(id, "init", t.Reduce.Start)
@@ -501,7 +501,7 @@ func (b *builder) emitReduce(t *gojq.Term, scope, suffix, prefix, class string) 
 
 func (b *builder) emitForeach(t *gojq.Term, scope, suffix, prefix, class string) string {
 	id := b.id(scope)
-	close := b.container(id, withPrefix(prefix, "foreach as "+patternLabel(t.Foreach.Pattern)+suffix),
+	close := b.container(id, withPrefix(prefix, "foreach"+bindingLabel(t.Foreach.Patterns)+suffix),
 		orClass(class, ClassControl))
 	b.emitLabelledBranch(id, "source", t.Foreach.Query)
 	b.emitLabelledBranch(id, "init", t.Foreach.Start)

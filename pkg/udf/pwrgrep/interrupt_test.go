@@ -25,6 +25,14 @@ import (
 // stops when it is told to and agrees with itself when it does not.
 func tree(t *testing.T, files int) string {
 	t.Helper()
+	return treeOf(t, files, 0)
+}
+
+// treeOf is tree with padding lines of bare arithmetic appended to each file,
+// for the one test that needs the scan to take a while without producing more
+// findings than a run may return.
+func treeOf(t *testing.T, files, padding int) string {
+	t.Helper()
 	dir := t.TempDir()
 	for i := range files {
 		name := filepath.Join(dir, "mod"+string(rune('a'+i%26))+string(rune('a'+i/26))+".py")
@@ -37,7 +45,8 @@ func tree(t *testing.T, files int) string {
 			"",
 			"def run(cmd):",
 			"    return subprocess.call(cmd, shell=True)",
-		}, "\n")
+			"",
+		}, "\n") + strings.Repeat("(1 + 2) * 3 - 4\n", padding)
 		if err := os.WriteFile(name, []byte(source), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -65,9 +74,11 @@ func runIn(ctx context.Context, query string) queryrun.Result {
 //
 // One second against a corpus that takes far longer, so the test is not a race
 // with the machine it runs on: what is being asserted is that the run ends
-// somewhere near when it was told to, not exactly then.
+// somewhere near when it was told to, not exactly then. The files are padded
+// because gotreesitter v0.52 parses the plain tree in a few hundredths of a
+// second, and a corpus that fits inside the deadline proves nothing.
 func TestAScanStopsWhenItsDeadlinePasses(t *testing.T) {
-	dir := tree(t, 40)
+	dir := treeOf(t, 40, 5000)
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

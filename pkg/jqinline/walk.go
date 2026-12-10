@@ -66,17 +66,25 @@ func walkQuery(q *gojq.Query, o ops) {
 		walkQuery(q.Right, o)
 		return
 	}
+	pop := bindPatterns(o, q.Patterns)
+	defer pop()
+	walkQuery(q.Right, o)
+}
+
+// bindPatterns brings every name of a pattern list into scope: with `?//`
+// each alternative binds the union of all their names, the ones it does not
+// mention as null.
+func bindPatterns(o ops, patterns []*gojq.Pattern) func() {
 	var names []string
-	for _, p := range q.Patterns {
+	for _, p := range patterns {
 		names = patternNames(p, names)
 	}
 	rename, pop := o.bindVars(names)
-	defer pop()
-	for _, p := range q.Patterns {
+	for _, p := range patterns {
 		renamePattern(p, rename)
 		walkPatternQueries(p, o)
 	}
-	walkQuery(q.Right, o)
+	return pop
 }
 
 func walkTerm(t *gojq.Term, o ops) *gojq.Term {
@@ -119,9 +127,9 @@ func walkTerm(t *gojq.Term, o ops) *gojq.Term {
 		walkQuery(t.Try.Body, o)
 		walkQuery(t.Try.Catch, o)
 	case gojq.TermTypeReduce:
-		walkLoop(o, t.Reduce.Query, t.Reduce.Pattern, t.Reduce.Start, t.Reduce.Update, nil)
+		walkLoop(o, t.Reduce.Query, t.Reduce.Patterns, t.Reduce.Start, t.Reduce.Update, nil)
 	case gojq.TermTypeForeach:
-		walkLoop(o, t.Foreach.Query, t.Foreach.Pattern, t.Foreach.Start, t.Foreach.Update, t.Foreach.Extract)
+		walkLoop(o, t.Foreach.Query, t.Foreach.Patterns, t.Foreach.Start, t.Foreach.Update, t.Foreach.Extract)
 	case gojq.TermTypeLabel:
 		name, pop := o.bindLabel(t.Label.Ident)
 		t.Label.Ident = name
@@ -141,13 +149,11 @@ func walkTerm(t *gojq.Term, o ops) *gojq.Term {
 // walkLoop covers reduce and foreach, which bind the same way: the source and
 // the initial value are outside the binding, the update and the extractor
 // inside it.
-func walkLoop(o ops, source *gojq.Query, pat *gojq.Pattern, start, update, extract *gojq.Query) {
+func walkLoop(o ops, source *gojq.Query, pats []*gojq.Pattern, start, update, extract *gojq.Query) {
 	walkQuery(source, o)
 	walkQuery(start, o)
-	rename, pop := o.bindVars(patternNames(pat, nil))
+	pop := bindPatterns(o, pats)
 	defer pop()
-	renamePattern(pat, rename)
-	walkPatternQueries(pat, o)
 	walkQuery(update, o)
 	walkQuery(extract, o)
 }

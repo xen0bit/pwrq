@@ -186,7 +186,14 @@ func (f *formatter) renderStage(s stage, col int) string {
 	}
 	var b strings.Builder
 	b.WriteString(text)
-	for i, p := range s.patterns {
+	writePatterns(&b, s.patterns)
+	return b.String()
+}
+
+// writePatterns renders `as $a ?// $b`: a binding, reduce and foreach all
+// carry the destructuring alternatives the same way.
+func writePatterns(b *strings.Builder, patterns []*gojq.Pattern) {
+	for i, p := range patterns {
 		if i == 0 {
 			b.WriteString(" as ")
 		} else {
@@ -194,7 +201,6 @@ func (f *formatter) renderStage(s stage, col int) string {
 		}
 		b.WriteString(p.String())
 	}
-	return b.String()
 }
 
 // renderTerm renders a term. Objects and arrays decide their own layout -
@@ -437,8 +443,7 @@ func (f *formatter) renderReduce(r *gojq.Reduce, col int) string {
 	var b strings.Builder
 	b.WriteString("reduce ")
 	b.WriteString(f.renderQuery(r.Query, col+len("reduce "), false))
-	b.WriteString(" as ")
-	b.WriteString(r.Pattern.String())
+	writePatterns(&b, r.Patterns)
 	b.WriteString(" (\n")
 	b.WriteString(indent(col + 2))
 	b.WriteString(f.renderQuery(r.Start, col+2, false))
@@ -455,8 +460,7 @@ func (f *formatter) renderForeach(fe *gojq.Foreach, col int) string {
 	var b strings.Builder
 	b.WriteString("foreach ")
 	b.WriteString(f.renderQuery(fe.Query, col+len("foreach "), false))
-	b.WriteString(" as ")
-	b.WriteString(fe.Pattern.String())
+	writePatterns(&b, fe.Patterns)
 	b.WriteString(" (\n")
 	b.WriteString(indent(col + 2))
 	b.WriteString(f.renderQuery(fe.Start, col+2, false))

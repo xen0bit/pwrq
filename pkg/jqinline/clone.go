@@ -22,12 +22,7 @@ func cloneQuery(q *gojq.Query) *gojq.Query {
 	c.Term = cloneTerm(q.Term)
 	c.Left = cloneQuery(q.Left)
 	c.Right = cloneQuery(q.Right)
-	if q.Patterns != nil {
-		c.Patterns = make([]*gojq.Pattern, len(q.Patterns))
-		for i, p := range q.Patterns {
-			c.Patterns[i] = clonePattern(p)
-		}
-	}
+	c.Patterns = clonePatterns(q.Patterns)
 	return &c
 }
 
@@ -90,19 +85,19 @@ func cloneTerm(t *gojq.Term) *gojq.Term {
 	}
 	if t.Reduce != nil {
 		c.Reduce = &gojq.Reduce{
-			Query:   cloneQuery(t.Reduce.Query),
-			Pattern: clonePattern(t.Reduce.Pattern),
-			Start:   cloneQuery(t.Reduce.Start),
-			Update:  cloneQuery(t.Reduce.Update),
+			Query:    cloneQuery(t.Reduce.Query),
+			Patterns: clonePatterns(t.Reduce.Patterns),
+			Start:    cloneQuery(t.Reduce.Start),
+			Update:   cloneQuery(t.Reduce.Update),
 		}
 	}
 	if t.Foreach != nil {
 		c.Foreach = &gojq.Foreach{
-			Query:   cloneQuery(t.Foreach.Query),
-			Pattern: clonePattern(t.Foreach.Pattern),
-			Start:   cloneQuery(t.Foreach.Start),
-			Update:  cloneQuery(t.Foreach.Update),
-			Extract: cloneQuery(t.Foreach.Extract),
+			Query:    cloneQuery(t.Foreach.Query),
+			Patterns: clonePatterns(t.Foreach.Patterns),
+			Start:    cloneQuery(t.Foreach.Start),
+			Update:   cloneQuery(t.Foreach.Update),
+			Extract:  cloneQuery(t.Foreach.Extract),
 		}
 	}
 	if t.Label != nil {
@@ -141,6 +136,17 @@ func cloneString(s *gojq.String) *gojq.String {
 		}
 	}
 	return &c
+}
+
+func clonePatterns(ps []*gojq.Pattern) []*gojq.Pattern {
+	if ps == nil {
+		return nil
+	}
+	c := make([]*gojq.Pattern, len(ps))
+	for i, p := range ps {
+		c[i] = clonePattern(p)
+	}
+	return c
 }
 
 func clonePattern(p *gojq.Pattern) *gojq.Pattern {
