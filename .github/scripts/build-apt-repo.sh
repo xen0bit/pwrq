@@ -15,7 +15,8 @@
 #   pwrq-archive-keyring.gpg       (dearmored public key, for signed-by=)
 #   index.html                     (install instructions)
 #
-# Requirements: dpkg-dev (dpkg-scanpackages), apt-utils (apt-ftparchive), gpg
+# Requirements: dpkg-dev (dpkg-scanpackages), apt-ftparchive (in apt itself
+# since Ubuntu 26.04, which dropped the apt-utils package), gpg
 # with the signing secret key already imported (see APT_SIGNING_KEY in
 # release.yml). Fails loudly if no secret key is available — an unsigned apt
 # repo is worse than none, because users would have to disable verification.

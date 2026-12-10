@@ -91,14 +91,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # Exactly 1.27.0, not "1.27": once the runner image carried 1.27.2, "1.27"
-      # resolved to it and golangci-lint v2.13.1 failed to typecheck anything
-      # ("export data version 5 is greater than maximum supported version 4").
-      # Move this with the linter, not before it.
+      # An exact version, not "1.27": once the runner image carried 1.27.2,
+      # "1.27" resolved to it and golangci-lint v2.13.1 failed to typecheck
+      # anything ("export data version 5 is greater than maximum supported
+      # version 4"). A linter reads the export data of the Go it was built
+      # with, so move this with the linter, not before it: v2.16.0 is built
+      # with 1.27.4, which is also go.mod's floor (govpx v0.5.3 requires it).
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.27.0"
+          go-version: "1.27.4"
           cache: true
 
       - name: gofmt
@@ -126,7 +128,7 @@ jobs:
           # Pinned, not "latest": a linter that moves on its own schedule turns
           # a green build red without a change on our side, and the moment that
           # happens is never a convenient one.
-          version: v2.13.1
+          version: v2.16.0
 
   # pwrq ships to eight Debian architectures through the apt repository, and
   # three of them are 32-bit. Nothing in the ordinary amd64 test run notices
@@ -271,7 +273,7 @@ jobs:
           bun-version: "1.3.14"
 
       - name: Install apt repository tooling
-        run: sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev
 
       # cosign and syft are installed here for the same reason the release
       # installs them, and pinned to the same versions. Three separate release

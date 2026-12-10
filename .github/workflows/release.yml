@@ -102,7 +102,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Install apt repository tooling
-        run: sudo apt-get update && sudo apt-get install -y dpkg-dev apt-utils
+        run: sudo apt-get update && sudo apt-get install -y dpkg-dev
 
       - name: Download this release's debs
         env:
